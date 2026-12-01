@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.ujratapp.dayclose",
+        "sha256_cert_fingerprints": ["6B:56:C7:93:89:A7:E9:44:B5:C4:A9:37:9B:B4:A0:3A:7F:9B:BF:2A:84:CD:7F:BB:DB:D5:95:95:20:F2:E8:C8"]
+      }
+    }]

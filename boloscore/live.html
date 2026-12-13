@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bolo Score · Live scoreboard</title>
+<!--
+  Live scoreboard overlay for YouTube streams (PRISM Live Studio → Web widget).
+  Reads the live match from Bolo Score and updates on every ball.
+  Transparent background: only the score bar shows on top of the camera.
+  Options in the link:
+    ?m=<match id>   follow one match (default: the match that is live now)
+    &pos=top        bar at the top instead of the bottom
+    &bg=1           dark background (to preview it in a normal browser)
+-->
+<style>
+  :root { --bar: rgba(9, 22, 18, .88); --acc: #14b8a6; --gold: #facc15; --red: #f87171; --txt: #fff; --mut: #b6c7c0; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font-family: "Segoe UI", Roboto, "Noto Sans", system-ui, sans-serif; color: var(--txt); }
+  body.bg { background: #3b4a44; }
+  #wrap { position: fixed; left: 2.2vw; right: 2.2vw; bottom: 3vh; display: none; }
+  body.top #wrap { bottom: auto; top: 3vh; }
+  .bar { display: flex; align-items: stretch; border-radius: 1.4vh; overflow: hidden; background: var(--bar);
+    box-shadow: 0 .6vh 2vh rgba(0,0,0,.35); font-size: 3.4vh; line-height: 1.15; }
+  .team { background: var(--acc); color: #062b25; font-weight: 800; padding: 1.2vh 2vh; display: flex; align-items: center;
+    max-width: 26vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .score { padding: 1.2vh 2.2vh; display: flex; align-items: baseline; gap: 1.4vh; white-space: nowrap; }
+  .score b { font-size: 5vh; font-weight: 900; letter-spacing: .02em; }
+  .score .ov { color: var(--mut); font-size: 3vh; }
+  .mid { flex: 1; min-width: 0; padding: 1vh 2vh; border-left: .2vh solid rgba(255,255,255,.12);
+    display: flex; flex-direction: column; justify-content: center; gap: .4vh; }
+  .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 2.8vh; }
+  .line .k { color: var(--mut); }
+  .over { padding: 1vh 2vh; display: flex; align-items: center; gap: .9vh; border-left: .2vh solid rgba(255,255,255,.12); }
+  .ball { min-width: 4.4vh; height: 4.4vh; border-radius: 2.2vh; display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,.14); font-weight: 800; font-size: 2.4vh; padding: 0 .6vh; box-sizing: border-box; }
+  .ball.b4 { background: #2563eb; } .ball.b6 { background: #7c3aed; } .ball.w { background: var(--red); }
+  .ball.x { background: rgba(250, 204, 21, .3); color: var(--gold); }
+  .need { margin-top: .8vh; display: inline-block; background: var(--bar); border-radius: 1vh; padding: .7vh 1.8vh;
+    font-size: 2.8vh; font-weight: 700; color: var(--gold); }
+  .brand { position: fixed; right: 2.2vw; top: 2.5vh; font-size: 2vh; font-weight: 800; color: rgba(255,255,255,.75);
+    text-shadow: 0 .2vh .6vh rgba(0,0,0,.6); display: none; }
+  body.top .brand { top: auto; bottom: 2.5vh; }
+  .flash { animation: fl 1.6s ease-out; }
+  /* phone held upright (portrait stream): two rows, sized by width */
+  @media (orientation: portrait) {
+    .bar { flex-wrap: wrap; font-size: 4.6vw; }
+    .team { max-width: none; padding: 1.6vw 3vw; }
+    .score { padding: 1.6vw 3vw; } .score b { font-size: 7vw; } .score .ov { font-size: 4vw; }
+    .mid { flex-basis: 100%; border-left: 0; border-top: .3vw solid rgba(255,255,255,.12); padding: 1.6vw 3vw; }
+    .line { font-size: 4vw; }
+    .over { flex-basis: 100%; border-left: 0; border-top: .3vw solid rgba(255,255,255,.12); padding: 1.6vw 3vw; gap: 1.4vw; flex-wrap: wrap; }
+    .ball { min-width: 7vw; height: 7vw; border-radius: 3.5vw; font-size: 3.6vw; }
+    .need { font-size: 4vw; padding: 1.2vw 3vw; }
+    .brand { font-size: 3.2vw; }
+  }
+  @keyframes fl { 0% { transform: scale(1.06); filter: brightness(1.6); } 100% { transform: none; filter: none; } }
+</style>
+</head>
+<body>
+<div class="brand" id="brand">BOLO SCORE · LIVE</div>
+<div id="wrap">
+  <div class="bar" id="bar">
+    <div class="team" id="team"></div>
+    <div class="score"><b id="runs"></b><span class="ov" id="ov"></span></div>
+    <div class="mid"><div class="line" id="l1"></div><div class="line" id="l2"></div></div>
+    <div class="over" id="over"></div>
+  </div>
+  <div class="need" id="need" style="display:none"></div>
+</div>
+<script type="module">
+const URL_ = 'https://hlmdubqoiphhzldrbmpd.supabase.co';
+const KEY = 'sb_publishable_ez1i0MnJzS7wnJ2W5xFmng_Si4Z87QC'; // public read-only key (match data is public in Bolo Score)
+const qs = new URLSearchParams(location.search);
+if (qs.get('pos') === 'top') document.body.classList.add('top');
+if (qs.get('bg')) document.body.classList.add('bg');
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ids = (o) => Object.values(o || {}).filter((v) => typeof v === 'string' && UUID.test(v));
+const short = (n) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length - 1][0] : p[0] || ''; };
+
+// ---- score from the ball-by-ball events (same rules as the app: wide / no-ball = 1 extra + runs)
+function innings(inn) {
+  let runs = 0, legal = 0, wk = 0; const balls = []; const batters = []; const outs = new Set(); let bowler = null;
+  for (const e of inn?.ev || []) {
+    if (e.t === 'start' || e.t === 'bat') for (const id of ids(e)) if (!batters.includes(id)) batters.push(id);
+    if (e.t === 'bowl') bowler = ids(e)[0] || bowler;
+    if (e.t !== 'ball') continue;
+    const r = Number(e.r) || 0, x = e.x || '';
+    const extra = x === 'wd' || x === 'nb' ? 1 : 0;
+    runs += r + extra;
+    const isLegal = !(x === 'wd' || x === 'nb');
+    if (isLegal) legal++;
+    const isW = !!(e.w && String(e.w).trim());
+    if (isW) { wk++; if (e.o && UUID.test(e.o)) outs.add(e.o); }
+    let lab = isW ? 'W' : x === 'wd' ? 'Wd' + (r ? '+' + r : '') : x === 'nb' ? 'Nb' + (r ? '+' + r : '') : (x === 'b' || x === 'lb') ? r + x : (r === 0 ? '•' : String(r));
+    balls.push({ lab, cls: isW ? 'w' : extra || x === 'b' || x === 'lb' ? 'x' : r === 4 ? 'b4' : r === 6 ? 'b6' : '', legalAfter: legal, isLegal });
+  }
+  // balls of the current over (after an over is complete it stays on screen until the next ball)
+  let thisOver = [];
+  if (balls.length) {
+    const last = balls[balls.length - 1];
+    const ovNo = Math.floor((last.legalAfter - (last.isLegal ? 1 : 0)) / 6);
+    thisOver = balls.filter((b) => Math.floor((b.legalAfter - (b.isLegal ? 1 : 0)) / 6) === ovNo);
+  }
+  const atCrease = batters.filter((id) => !outs.has(id)).slice(-2);
+  return { runs, legal, wk, thisOver, atCrease, bowler, closed: !!inn?.closed, bat: inn?.bat };
+}
+const oversText = (legal) => Math.floor(legal / 6) + '.' + (legal % 6);
+
+let sb, M = null, names = {}, teams = {}, lastKey = '';
+async function loadMatch() {
+  let q = sb.from('matches').select('id,team_a,team_b,overs,status,live,result,summary,finished_at,started_at');
+  q = qs.get('m') ? q.eq('id', qs.get('m')) : q.eq('status', 'live').order('started_at', { ascending: false }).limit(1);
+  let { data } = await q;
+  let m = data?.[0];
+  if (!m && !qs.get('m')) {   // nothing live: keep the last match up for 15 min after it ends
+    const r = await sb.from('matches').select('id,team_a,team_b,overs,status,live,result,summary,finished_at,started_at')
+      .eq('status', 'done').order('finished_at', { ascending: false }).limit(1);
+    m = r.data?.[0];
+    if (m && Date.now() - new Date(m.finished_at).getTime() > 15 * 60 * 1000) m = null;
+  }
+  if (m && (!M || M.id !== m.id)) {
+    const [t, p] = await Promise.all([
+      sb.from('teams').select('id,name').in('id', [m.team_a, m.team_b]),
+      sb.from('match_players').select('profile_id, profiles(name)').eq('match_id', m.id),
+    ]);
+    teams = Object.fromEntries((t.data || []).map((x) => [x.id, x.name]));
+    names = Object.fromEntries((p.data || []).map((x) => [x.profile_id, x.profiles?.name || '']));
+  }
+  M = m || null;
+  draw();
+}
+
+function draw() {
+  const wrap = $('wrap'), brand = $('brand');
+  if (!M) { wrap.style.display = 'none'; brand.style.display = 'none'; return; }
+  wrap.style.display = 'block'; brand.style.display = 'block';
+  const teamName = (side) => teams[side === 0 ? M.team_a : M.team_b] || (side === 0 ? 'Team A' : 'Team B');
+  if (M.status !== 'live' || !M.live) {   // finished: show the result
+    const s = M.summary || {};
+    const inns = s.inns || [];
+    const last = inns[inns.length - 1] || {};
+    $('team').textContent = last.team || '';
+    $('runs').textContent = last.runs != null ? `${last.runs}/${last.wk}` : '';
+    $('ov').textContent = last.ov ? `(${last.ov})` : '';
+    $('l1').innerHTML = `<b>${esc(M.result || s.result || 'Match over')}</b>`;
+    $('l2').innerHTML = s.mom ? `<span class="k">Man of the Match:</span> ${esc(s.mom.n)} <span class="k">· ${esc(s.mom.line || '')}</span>` : esc(s.title || '');
+    $('over').innerHTML = ''; $('over').style.display = 'none'; $('need').style.display = 'none';
+    return;
+  }
+  const all = M.live.inns || [];
+  const cur = innings(all[all.length - 1]);
+  const first = all.length > 1 ? innings(all[0]) : null;
+  $('team').textContent = teamName(cur.bat);
+  $('runs').textContent = `${cur.runs}/${cur.wk}`;
+  $('ov').textContent = `(${oversText(cur.legal)}${M.overs ? '/' + M.overs : ''} ov)`;
+  const bats = cur.atCrease.map((id) => esc(short(names[id]))).filter(Boolean);
+  $('l1').innerHTML = bats.length ? `<span class="k">Batting:</span> ${bats.join(' · ')}` : `<span class="k">vs</span> ${esc(teamName(1 - cur.bat))}`;
+  const crr = cur.legal ? (cur.runs / (cur.legal / 6)).toFixed(2) : '0.00';
+  $('l2').innerHTML = (cur.bowler && names[cur.bowler] ? `<span class="k">Bowler:</span> ${esc(short(names[cur.bowler]))} · ` : '') + `<span class="k">CRR</span> ${crr}`;
+  const ov = $('over');
+  ov.style.display = cur.thisOver.length ? 'flex' : 'none';
+  ov.innerHTML = cur.thisOver.map((b) => `<span class="ball ${b.cls}">${esc(b.lab)}</span>`).join('');
+  const need = $('need');
+  if (first) {
+    const target = first.runs + 1, req = target - cur.runs, left = M.overs ? M.overs * 6 - cur.legal : null;
+    need.style.display = 'inline-block';
+    need.textContent = req <= 0 ? `${teamName(cur.bat)} need nothing more — won!`
+      : `Target ${target} · Need ${req} run${req === 1 ? '' : 's'}${left != null ? ` off ${left} ball${left === 1 ? '' : 's'}` : ''}${left ? ` · RRR ${(req / (left / 6)).toFixed(2)}` : ''}`;
+  } else need.style.display = 'none';
+  const key = `${cur.runs}/${cur.wk}/${cur.legal}`;
+  if (key !== lastKey) { lastKey = key; const bar = $('bar'); bar.classList.remove('flash'); void bar.offsetWidth; bar.classList.add('flash'); }
+}
+
+if (!window.__TEST__) {
+  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  sb = createClient(URL_, KEY, { auth: { persistSession: false } });
+  await loadMatch();
+  // instant updates on every ball, plus a check every 5 s (new match, lost connection)
+  sb.channel('live-score').on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches' }, (p) => {
+    if (M && p.new.id === M.id) { M = { ...M, ...p.new }; draw(); } else loadMatch();
+  }).subscribe();
+  setInterval(loadMatch, 5000);
+} else {
+  window.__setMatch = (m, n, t) => { M = m; names = n; teams = t; draw(); };
+}
+</script>
+</body>
+</html>

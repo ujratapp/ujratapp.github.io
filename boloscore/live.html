@@ -174,7 +174,20 @@ function draw() {
   if (key !== lastKey) { lastKey = key; const bar = $('bar'); bar.classList.remove('flash'); void bar.offsetWidth; bar.classList.add('flash'); }
 }
 
-if (!window.__TEST__) {
+if (qs.get('demo')) {
+  // sample score so the bar can be positioned in PRISM when no match is live
+  const P = (i) => '00000000-0000-0000-0000-00000000000' + i, ev = [{ t: 'start', s: P(1), n: P(2) }, { t: 'bowl', b: P(5) }];
+  for (const r of [1, 4, 0, 6, 'w', 2, 0, 1, 1, 'wd', 4, 0, 2]) {
+    if (r === 'w') { ev.push({ t: 'ball', r: 0, w: 'bowled', o: P(1) }); ev.push({ t: 'bat', p: P(3) }); }
+    else if (r === 'wd') ev.push({ t: 'ball', r: 0, x: 'wd' });
+    else ev.push({ t: 'ball', r });
+  }
+  M = { id: 'demo', team_a: 'ta', team_b: 'tb', overs: 12, status: 'live',
+        live: { inns: [{ bat: 0, closed: true, ev: Array(10).fill({ t: 'ball', r: 6 }) }, { bat: 1, closed: false, ev }] } };
+  names = { [P(1)]: 'Batter One', [P(2)]: 'Batter Two', [P(3)]: 'Batter Three', [P(5)]: 'Bowler' };
+  teams = { ta: 'DEMO Team A', tb: 'DEMO Team B' };
+  draw();
+} else if (!window.__TEST__) {
   const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
   sb = createClient(URL_, KEY, { auth: { persistSession: false } });
   await loadMatch();

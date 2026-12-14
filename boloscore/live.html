@@ -7,186 +7,390 @@
 <!--
   Live scoreboard overlay for YouTube streams (PRISM Live Studio → Web widget).
   Reads the live match from Bolo Score and updates on every ball.
-  Transparent background: only the score bar shows on top of the camera.
+  Transparent background: only the score ribbon shows on top of the camera.
+  At the end of every over a full-screen batting card shows for a few seconds.
   Options in the link:
     ?m=<match id>   follow one match (default: the match that is live now)
-    &pos=top        bar at the top instead of the bottom
-    &bg=1           dark background (to preview it in a normal browser)
+    &pos=top        ribbon at the top instead of the bottom
+    &bg=1           grey background (to preview it in a normal browser)
+    &card=0         no end-of-over card
+    &cardsec=5      how many seconds the card stays (default 5)
+    &demo=1         sample match (to position the widget); &demo=1&card=1 keeps the card on screen
 -->
 <style>
-  :root { --bar: rgba(9, 22, 18, .88); --acc: #14b8a6; --gold: #facc15; --red: #f87171; --txt: #fff; --mut: #b6c7c0; }
+  :root { --bar: rgba(8, 20, 17, .92); --bar2: rgba(14, 34, 29, .92); --acc: #14b8a6; --acc2: #0d9488; --gold: #facc15;
+          --red: #f87171; --txt: #fff; --mut: #9fb8b0; --line: rgba(255,255,255,.12); }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
     font-family: "Segoe UI", Roboto, "Noto Sans", system-ui, sans-serif; color: var(--txt); }
   body.bg { background: #3b4a44; }
-  #wrap { position: fixed; left: 2.2vw; right: 2.2vw; bottom: 3vh; display: none; }
-  body.top #wrap { bottom: auto; top: 3vh; }
-  .bar { display: flex; align-items: stretch; border-radius: 1.4vh; overflow: hidden; background: var(--bar);
-    box-shadow: 0 .6vh 2vh rgba(0,0,0,.35); font-size: 3.4vh; line-height: 1.15; }
-  .team { background: var(--acc); color: #062b25; font-weight: 800; padding: 1.2vh 2vh; display: flex; align-items: center;
-    max-width: 26vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .score { padding: 1.2vh 2.2vh; display: flex; align-items: baseline; gap: 1.4vh; white-space: nowrap; }
-  .score b { font-size: 5vh; font-weight: 900; letter-spacing: .02em; }
-  .score .ov { color: var(--mut); font-size: 3vh; }
-  .mid { flex: 1; min-width: 0; padding: 1vh 2vh; border-left: .2vh solid rgba(255,255,255,.12);
-    display: flex; flex-direction: column; justify-content: center; gap: .4vh; }
-  .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 2.8vh; }
-  .line .k { color: var(--mut); }
-  .over { padding: 1vh 2vh; display: flex; align-items: center; gap: .9vh; border-left: .2vh solid rgba(255,255,255,.12); }
-  .ball { min-width: 4.4vh; height: 4.4vh; border-radius: 2.2vh; display: inline-flex; align-items: center; justify-content: center;
-    background: rgba(255,255,255,.14); font-weight: 800; font-size: 2.4vh; padding: 0 .6vh; box-sizing: border-box; }
-  .ball.b4 { background: #2563eb; } .ball.b6 { background: #7c3aed; } .ball.w { background: var(--red); }
-  .ball.x { background: rgba(250, 204, 21, .3); color: var(--gold); }
-  .need { margin-top: .8vh; display: inline-block; background: var(--bar); border-radius: 1vh; padding: .7vh 1.8vh;
-    font-size: 2.8vh; font-weight: 700; color: var(--gold); }
-  .brand { position: fixed; right: 2.2vw; top: 2.5vh; font-size: 2vh; font-weight: 800; color: rgba(255,255,255,.75);
-    text-shadow: 0 .2vh .6vh rgba(0,0,0,.6); display: none; }
-  body.top .brand { top: auto; bottom: 2.5vh; }
-  .flash { animation: fl 1.6s ease-out; }
-  /* phone held upright (portrait stream): two rows, sized by width */
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- ribbon ---------- */
+  #wrap { position: fixed; left: 2vw; right: 2vw; bottom: 2.6vh; display: none; transition: opacity .4s; }
+  body.top #wrap { bottom: auto; top: 2.6vh; }
+  body.carding #wrap { opacity: 0; }
+  .bar { display: flex; align-items: stretch; border-radius: 1.2vh; overflow: hidden; background: var(--bar);
+    box-shadow: 0 .6vh 2.4vh rgba(0,0,0,.4); font-size: 3vh; line-height: 1.15; }
+  .sec { padding: .9vh 1.8vh; display: flex; flex-direction: column; justify-content: center; border-left: .2vh solid var(--line); min-width: 0; }
+  .sec:first-child { border-left: 0; }
+  .tm { background: linear-gradient(180deg, var(--acc), var(--acc2)); color: #04231e; font-weight: 900; font-size: 3.2vh;
+    max-width: 18vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-content: center; letter-spacing: .02em; }
+  .tm small { display: block; font-size: 1.9vh; font-weight: 700; opacity: .8; }
+  .sc { white-space: nowrap; }
+  .sc b { font-size: 5vh; font-weight: 900; line-height: 1; }
+  .sc .ov { color: var(--mut); font-size: 2.3vh; margin-top: .3vh; }
+  .bats { flex: 1.4; gap: .5vh; }
+  .bt { display: flex; align-items: baseline; gap: 1vh; white-space: nowrap; font-size: 2.9vh; }
+  .bt .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #dfe9e5; }
+  .bt.on .n { color: #fff; font-weight: 800; }
+  .bt.on .n::after { content: " *"; color: var(--gold); }
+  .bt .r { font-weight: 900; } .bt .b { color: var(--mut); font-size: 2.3vh; min-width: 4.5vh; }
+  .bw { flex: 1; gap: .5vh; }
+  .bw .n { font-size: 2.9vh; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bw .f { font-size: 2.5vh; color: var(--mut); white-space: nowrap; } .bw .f b { color: #fff; }
+  .over { flex-direction: row; align-items: center; gap: .8vh; flex-wrap: nowrap; }
+  .ball { min-width: 4.2vh; height: 4.2vh; border-radius: 2.1vh; display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,.14); font-weight: 800; font-size: 2.2vh; padding: 0 .6vh; box-sizing: border-box; }
+  .ball.b4 { background: #2563eb; } .ball.b6 { background: #7c3aed; } .ball.w { background: #dc2626; }
+  .ball.x { background: rgba(250, 204, 21, .28); color: var(--gold); }
+  .strip { display: flex; gap: 1vh; margin-top: .7vh; flex-wrap: wrap; }
+  body.top .strip { margin-top: .7vh; }
+  .pill { background: var(--bar); border-radius: .9vh; padding: .6vh 1.6vh; font-size: 2.5vh; font-weight: 700; white-space: nowrap; }
+  .pill .k { color: var(--mut); font-weight: 600; }
+  .pill.need { color: var(--gold); }
+  .brand { position: fixed; right: 2vw; top: 2.4vh; font-size: 1.9vh; font-weight: 800; color: rgba(255,255,255,.8);
+    text-shadow: 0 .2vh .6vh rgba(0,0,0,.6); display: none; letter-spacing: .06em; }
+  .brand i { display: inline-block; width: 1.2vh; height: 1.2vh; border-radius: 50%; background: #ef4444; margin-right: .7vh;
+    animation: blink 1.4s infinite; font-style: normal; }
+  body.top .brand { top: auto; bottom: 2.4vh; }
+  .flash { animation: fl 1.4s ease-out; }
+  .result { font-size: 3vh; font-weight: 800; } .result small { display: block; font-size: 2.4vh; color: var(--mut); font-weight: 600; }
+
+  /* ---------- end-of-over card (full screen) ---------- */
+  #card { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none;
+    background: rgba(3, 12, 10, .9); transition: opacity .45s; }
+  #card.show { opacity: 1; }
+  .cd { width: 92vw; max-height: 94vh; display: flex; flex-direction: column; gap: 1.6vh; transform: scale(.97); transition: transform .45s; }
+  #card.show .cd { transform: none; }
+  .ch { display: flex; align-items: center; gap: 2vh; border-bottom: .3vh solid var(--acc); padding-bottom: 1.2vh; }
+  .ch .tag { background: var(--acc); color: #04231e; font-weight: 900; border-radius: .8vh; padding: .6vh 1.4vh; font-size: 2.4vh; letter-spacing: .05em; white-space: nowrap; }
+  .ch .t { font-size: 4.4vh; font-weight: 900; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ch .s { font-size: 6vh; font-weight: 900; } .ch .s span { font-size: 2.8vh; color: var(--mut); font-weight: 700; margin-left: 1vh; }
+  .cb { display: flex; gap: 2.4vh; min-height: 0; }
+  .cl { flex: 1.8; min-width: 0; } .cr { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+  table { width: 100%; border-collapse: collapse; font-size: 2.6vh; }
+  th { text-align: right; color: var(--mut); font-weight: 700; font-size: 2vh; padding: .5vh 1vh; border-bottom: .2vh solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  td { padding: .55vh 1vh; text-align: right; border-bottom: .15vh solid rgba(255,255,255,.06); white-space: nowrap; }
+  td.nm { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  td.nm b { font-weight: 800; } td.nm .how { display: block; color: var(--mut); font-size: 1.9vh; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  tr.live td.nm b { color: var(--gold); }
+  tr.out td { color: #c9d6d1; }
+  td.r { font-weight: 900; }
+  .foot { display: flex; justify-content: space-between; color: var(--mut); font-size: 2.2vh; padding: .8vh 1vh 0; gap: 2vh; }
+  .foot b { color: #fff; }
+  .box { background: var(--bar2); border-radius: 1.2vh; padding: 1.2vh 1.6vh; }
+  .box h4 { margin: 0 0 .8vh; font-size: 2vh; color: var(--mut); letter-spacing: .06em; text-transform: uppercase; }
+  .box .big { font-size: 3vh; font-weight: 800; }
+  .box .row { display: flex; gap: .8vh; flex-wrap: wrap; margin-top: .8vh; }
+  .box table { font-size: 2.3vh; }
+  .box.need { color: var(--gold); font-weight: 800; font-size: 2.8vh; }
+
+  /* ---------- phone held upright (portrait stream) ---------- */
   @media (orientation: portrait) {
-    .bar { flex-wrap: wrap; font-size: 4.6vw; }
-    .team { max-width: none; padding: 1.6vw 3vw; }
-    .score { padding: 1.6vw 3vw; } .score b { font-size: 7vw; } .score .ov { font-size: 4vw; }
-    .mid { flex-basis: 100%; border-left: 0; border-top: .3vw solid rgba(255,255,255,.12); padding: 1.6vw 3vw; }
-    .line { font-size: 4vw; }
-    .over { flex-basis: 100%; border-left: 0; border-top: .3vw solid rgba(255,255,255,.12); padding: 1.6vw 3vw; gap: 1.4vw; flex-wrap: wrap; }
-    .ball { min-width: 7vw; height: 7vw; border-radius: 3.5vw; font-size: 3.6vw; }
-    .need { font-size: 4vw; padding: 1.2vw 3vw; }
-    .brand { font-size: 3.2vw; }
+    .bar { flex-wrap: wrap; font-size: 4vw; }
+    .sec { padding: 1.4vw 2.6vw; }
+    .tm { max-width: none; font-size: 4.6vw; } .tm small { font-size: 2.8vw; }
+    .sc b { font-size: 7vw; } .sc .ov { font-size: 3.4vw; }
+    .bats { flex-basis: 100%; order: 3; border-left: 0; border-top: .3vw solid var(--line); }
+    .bt { font-size: 4vw; } .bt .b { font-size: 3.2vw; min-width: 6vw; }
+    .bw { order: 2; } .bw .n { font-size: 4vw; } .bw .f { font-size: 3.4vw; }
+    .over { flex-basis: 100%; order: 4; border-left: 0; border-top: .3vw solid var(--line); flex-wrap: wrap; gap: 1.4vw; }
+    .ball { min-width: 6.6vw; height: 6.6vw; border-radius: 3.3vw; font-size: 3.2vw; }
+    .pill { font-size: 3.4vw; padding: 1vw 2.4vw; }
+    .brand { font-size: 3vw; }
+    .cd { width: 94vw; } .cb { flex-direction: column; }
+    .ch { flex-wrap: wrap; row-gap: 1vw; } .ch .t { font-size: 5vw; flex: 1 1 40%; } .ch .s { flex-basis: 100%; } .ch .s { font-size: 7vw; } .ch .s span { font-size: 3.4vw; } .ch .tag { font-size: 3vw; }
+    table { font-size: 3.4vw; } th { font-size: 2.8vw; } td.nm .how { font-size: 2.7vw; }
+    .box h4 { font-size: 2.8vw; } .box .big { font-size: 4vw; } .box table { font-size: 3.2vw; } .foot { font-size: 3vw; }
   }
-  @keyframes fl { 0% { transform: scale(1.06); filter: brightness(1.6); } 100% { transform: none; filter: none; } }
+  @keyframes fl { 0% { filter: brightness(1.7); } 100% { filter: none; } }
+  @keyframes blink { 50% { opacity: .25; } }
 </style>
 </head>
 <body>
-<div class="brand" id="brand">BOLO SCORE · LIVE</div>
+<div class="brand" id="brand"><i></i>BOLO SCORE · LIVE</div>
 <div id="wrap">
-  <div class="bar" id="bar">
-    <div class="team" id="team"></div>
-    <div class="score"><b id="runs"></b><span class="ov" id="ov"></span></div>
-    <div class="mid"><div class="line" id="l1"></div><div class="line" id="l2"></div></div>
-    <div class="over" id="over"></div>
-  </div>
-  <div class="need" id="need" style="display:none"></div>
+  <div class="bar" id="bar"></div>
+  <div class="strip" id="strip"></div>
 </div>
+<div id="card"><div class="cd" id="cd"></div></div>
 <script type="module">
 const URL_ = 'https://hlmdubqoiphhzldrbmpd.supabase.co';
 const KEY = 'sb_publishable_ez1i0MnJzS7wnJ2W5xFmng_Si4Z87QC'; // public read-only key (match data is public in Bolo Score)
 const qs = new URLSearchParams(location.search);
 if (qs.get('pos') === 'top') document.body.classList.add('top');
 if (qs.get('bg')) document.body.classList.add('bg');
+const CARD_ON = qs.get('card') !== '0';
+const CARD_MS = Math.max(2, Math.min(20, Number(qs.get('cardsec')) || 5)) * 1000;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ids = (o) => Object.values(o || {}).filter((v) => typeof v === 'string' && UUID.test(v));
+const isId = (v) => typeof v === 'string' && UUID.test(v);
+const ids = (o) => Object.values(o || {}).filter(isId);
 const short = (n) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length - 1][0] : p[0] || ''; };
+const oversText = (legal) => Math.floor(legal / 6) + '.' + (legal % 6);
+const rate = (runs, balls) => balls ? (runs / (balls / 6)).toFixed(2) : '0.00';
 
-// ---- score from the ball-by-ball events (same rules as the app: wide / no-ball = 1 extra + runs)
+let sb, M = null, names = {}, sides = {}, teams = {};
+const nm = (id) => names[id] || 'Player';
+
+// how a batter got out, from the wicket code the app stores
+function howOut(w, bowler, fielder) {
+  const k = String(w || '').toLowerCase().replace(/[^a-z&]/g, '');
+  const B = bowler ? nm(bowler) : '', F = fielder ? nm(fielder) : '';
+  if (k.includes('run') || k === 'ro') return 'run out' + (F ? ` (${F})` : '');
+  if (k.includes('retire')) return 'retired';
+  if (k.includes('lbw')) return 'lbw' + (B ? ` b ${B}` : '');
+  if (k.startsWith('st')) return (F ? `st ${F} ` : 'st ') + (B ? `b ${B}` : '');
+  if (k === 'cb' || k.includes('c&b') || k.includes('caughtandbowled') || (k.startsWith('c') && fielder && fielder === bowler)) return B ? `c & b ${B}` : 'caught';
+  if (k.startsWith('c')) return (F ? `c ${F} ` : 'caught ') + (B ? `b ${B}` : '');
+  if (k.startsWith('hit')) return 'hit wicket' + (B ? ` b ${B}` : '');
+  if (k.startsWith('b')) return B ? `b ${B}` : 'bowled';
+  return (w || 'out') + (B ? ` b ${B}` : '');
+}
+const bowlerGetsIt = (w) => { const k = String(w || '').toLowerCase(); return !(k.includes('run') || k === 'ro' || k.includes('retire') || k.includes('obstruct')); };
+
+// ---- whole innings from the ball-by-ball events (same rules as the app: wide / no-ball = 1 extra + runs)
 function innings(inn) {
-  let runs = 0, legal = 0, wk = 0; const balls = []; const batters = []; const outs = new Set(); let bowler = null;
+  const bat = {}, order = [], bowl = {}, bowlOrder = [], fow = [];
+  const slot = [null, null]; let si = 0;           // the two batters at the crease, si = striker
+  let runs = 0, legal = 0, wk = 0, bowler = null, overRuns = 0, ext = { wd: 0, nb: 0, b: 0, lb: 0 };
+  let pR = 0, pB = 0;                               // current partnership
+  const balls = [];
+  const addBat = (id) => { if (id && !bat[id]) { bat[id] = { id, r: 0, b: 0, f: 0, s: 0, out: false, how: '' }; order.push(id); } };
+  const getBowl = (id) => { if (!bowl[id]) { bowl[id] = { id, balls: 0, r: 0, w: 0, m: 0, wd: 0, nb: 0 }; bowlOrder.push(id); } return bowl[id]; };
   for (const e of inn?.ev || []) {
-    if (e.t === 'start' || e.t === 'bat') for (const id of ids(e)) if (!batters.includes(id)) batters.push(id);
-    if (e.t === 'bowl') bowler = ids(e)[0] || bowler;
-    if (e.t !== 'ball') continue;
-    const r = Number(e.r) || 0, x = e.x || '';
-    const extra = x === 'wd' || x === 'nb' ? 1 : 0;
-    runs += r + extra;
-    const isLegal = !(x === 'wd' || x === 'nb');
-    if (isLegal) legal++;
-    const isW = !!(e.w && String(e.w).trim());
-    if (isW) { wk++; if (e.o && UUID.test(e.o)) outs.add(e.o); }
-    let lab = isW ? 'W' : x === 'wd' ? 'Wd' + (r ? '+' + r : '') : x === 'nb' ? 'Nb' + (r ? '+' + r : '') : (x === 'b' || x === 'lb') ? r + x : (r === 0 ? '•' : String(r));
-    balls.push({ lab, cls: isW ? 'w' : extra || x === 'b' || x === 'lb' ? 'x' : r === 4 ? 'b4' : r === 6 ? 'b6' : '', legalAfter: legal, isLegal });
+    if (e.t === 'start') {
+      const a = isId(e.s) ? e.s : isId(e.striker) ? e.striker : ids(e)[0];
+      const b = isId(e.n) ? e.n : isId(e.non) ? e.non : ids(e).find((v) => v !== a);
+      slot[0] = a || null; slot[1] = b || null; si = 0; addBat(a); addBat(b);
+    } else if (e.t === 'bat') {
+      const id = isId(e.p) ? e.p : ids(e)[0];
+      if (id && !slot.includes(id)) {
+        let k = slot.findIndex((x) => !x || bat[x]?.out);
+        if (k < 0) k = 1 - si;
+        slot[k] = id; addBat(id);
+      }
+    } else if (e.t === 'swap') si = 1 - si;
+    else if (e.t === 'bowl') bowler = (isId(e.b) ? e.b : ids(e)[0]) || bowler;
+    else if (e.t === 'ball') {
+      const r = Number(e.r) || 0, x = e.x || '';
+      const wd = x === 'wd', nb = x === 'nb', bye = x === 'b' || x === 'lb';
+      const isLegal = !(wd || nb);
+      const striker = slot[si];
+      runs += r + (wd || nb ? 1 : 0); pR += r + (wd || nb ? 1 : 0);
+      if (wd) ext.wd += 1 + r; else if (nb) ext.nb += 1; if (bye) ext[x] += r;
+      if (striker && bat[striker]) {
+        const s = bat[striker];
+        if (!wd) { s.b++; pB++; }
+        if (!wd && !bye) { s.r += r; if (r === 4) s.f++; if (r === 6) s.s++; }
+      }
+      if (bowler) {
+        const bw = getBowl(bowler);
+        const cost = (wd || nb ? 1 : 0) + (bye ? 0 : r);
+        bw.r += cost; overRuns += cost;
+        if (isLegal) bw.balls++;
+        if (wd) bw.wd++; if (nb) bw.nb++;
+      }
+      if (isLegal) legal++;
+      const isW = !!(e.w && String(e.w).trim());
+      if (isW) {
+        wk++;
+        const outId = isId(e.o) ? e.o : striker;
+        if (outId) { addBat(outId); bat[outId].out = true; bat[outId].how = howOut(e.w, bowler, isId(e.f) ? e.f : null); }
+        if (bowler && bowlerGetsIt(e.w)) getBowl(bowler).w++;
+        fow.push({ score: runs, wk, id: outId, ov: oversText(legal) });
+        pR = 0; pB = 0;
+      }
+      const lab = isW ? 'W' : wd ? 'Wd' + (r ? '+' + r : '') : nb ? 'Nb' + (r ? '+' + r : '') : bye ? r + x : (r === 0 ? '•' : String(r));
+      balls.push({ lab, cls: isW ? 'w' : (wd || nb || bye) ? 'x' : r === 4 ? 'b4' : r === 6 ? 'b6' : '', legalAfter: legal, isLegal, cost: r + (wd || nb ? 1 : 0) });
+      if (r % 2 === 1) si = 1 - si;                 // odd runs: batters crossed
+      if (isLegal && legal % 6 === 0) {             // over complete: change ends
+        if (bowler && overRuns === 0) getBowl(bowler).m++;
+        overRuns = 0; si = 1 - si;
+      }
+    }
   }
-  // balls of the current over (after an over is complete it stays on screen until the next ball)
   let thisOver = [];
   if (balls.length) {
     const last = balls[balls.length - 1];
     const ovNo = Math.floor((last.legalAfter - (last.isLegal ? 1 : 0)) / 6);
     thisOver = balls.filter((b) => Math.floor((b.legalAfter - (b.isLegal ? 1 : 0)) / 6) === ovNo);
   }
-  const atCrease = batters.filter((id) => !outs.has(id)).slice(-2);
-  return { runs, legal, wk, thisOver, atCrease, bowler, closed: !!inn?.closed, bat: inn?.bat };
+  const crease = slot.filter((id) => id && bat[id] && !bat[id].out);
+  const striker = slot[si] && bat[slot[si]] && !bat[slot[si]].out ? slot[si] : null;
+  return { runs, legal, wk, bat, order, bowl, bowlOrder, bowler, fow, ext, thisOver, crease, striker, part: { r: pR, b: pB },
+           closed: !!inn?.closed, side: inn?.bat };
 }
-const oversText = (legal) => Math.floor(legal / 6) + '.' + (legal % 6);
 
-let sb, M = null, names = {}, teams = {}, lastKey = '';
 async function loadMatch() {
-  let q = sb.from('matches').select('id,team_a,team_b,overs,status,live,result,summary,finished_at,started_at');
+  const cols = 'id,team_a,team_b,overs,status,live,result,summary,finished_at,started_at';
+  let q = sb.from('matches').select(cols);
   q = qs.get('m') ? q.eq('id', qs.get('m')) : q.eq('status', 'live').order('started_at', { ascending: false }).limit(1);
-  let { data } = await q;
+  const { data } = await q;
   let m = data?.[0];
   if (!m && !qs.get('m')) {   // nothing live: keep the last match up for 15 min after it ends
-    const r = await sb.from('matches').select('id,team_a,team_b,overs,status,live,result,summary,finished_at,started_at')
-      .eq('status', 'done').order('finished_at', { ascending: false }).limit(1);
+    const r = await sb.from('matches').select(cols).eq('status', 'done').order('finished_at', { ascending: false }).limit(1);
     m = r.data?.[0];
     if (m && Date.now() - new Date(m.finished_at).getTime() > 15 * 60 * 1000) m = null;
   }
   if (m && (!M || M.id !== m.id)) {
     const [t, p] = await Promise.all([
       sb.from('teams').select('id,name').in('id', [m.team_a, m.team_b]),
-      sb.from('match_players').select('profile_id, profiles(name)').eq('match_id', m.id),
+      sb.from('match_players').select('profile_id, side, profiles(name)').eq('match_id', m.id),
     ]);
     teams = Object.fromEntries((t.data || []).map((x) => [x.id, x.name]));
     names = Object.fromEntries((p.data || []).map((x) => [x.profile_id, x.profiles?.name || '']));
+    sides = Object.fromEntries((p.data || []).map((x) => [x.profile_id, x.side]));
   }
   M = m || null;
   draw();
 }
 
+const teamName = (side) => teams[side === 0 ? M.team_a : M.team_b] || (side === 0 ? 'Team A' : 'Team B');
+const abbr = (s) => { const w = String(s).trim().split(/\s+/); return s.length <= 12 ? s : w.length > 1 ? w.map((x) => x[0]).join('').toUpperCase().slice(0, 5) : s.slice(0, 10); };
+const chips = (list) => list.map((b) => `<span class="ball ${b.cls}">${esc(b.lab)}</span>`).join('');
+
+let lastKey = '', seen = null;   // seen = last state, to spot the end of an over
 function draw() {
   const wrap = $('wrap'), brand = $('brand');
   if (!M) { wrap.style.display = 'none'; brand.style.display = 'none'; return; }
   wrap.style.display = 'block'; brand.style.display = 'block';
-  const teamName = (side) => teams[side === 0 ? M.team_a : M.team_b] || (side === 0 ? 'Team A' : 'Team B');
-  if (M.status !== 'live' || !M.live) {   // finished: show the result
-    const s = M.summary || {};
-    const inns = s.inns || [];
-    const last = inns[inns.length - 1] || {};
-    $('team').textContent = last.team || '';
-    $('runs').textContent = last.runs != null ? `${last.runs}/${last.wk}` : '';
-    $('ov').textContent = last.ov ? `(${last.ov})` : '';
-    $('l1').innerHTML = `<b>${esc(M.result || s.result || 'Match over')}</b>`;
-    $('l2').innerHTML = s.mom ? `<span class="k">Man of the Match:</span> ${esc(s.mom.n)} <span class="k">· ${esc(s.mom.line || '')}</span>` : esc(s.title || '');
-    $('over').innerHTML = ''; $('over').style.display = 'none'; $('need').style.display = 'none';
-    return;
-  }
+  if (M.status !== 'live' || !M.live) return drawResult();
   const all = M.live.inns || [];
   const cur = innings(all[all.length - 1]);
   const first = all.length > 1 ? innings(all[0]) : null;
-  $('team').textContent = teamName(cur.bat);
-  $('runs').textContent = `${cur.runs}/${cur.wk}`;
-  $('ov').textContent = `(${oversText(cur.legal)}${M.overs ? '/' + M.overs : ''} ov)`;
-  const bats = cur.atCrease.map((id) => esc(short(names[id]))).filter(Boolean);
-  $('l1').innerHTML = bats.length ? `<span class="k">Batting:</span> ${bats.join(' · ')}` : `<span class="k">vs</span> ${esc(teamName(1 - cur.bat))}`;
-  const crr = cur.legal ? (cur.runs / (cur.legal / 6)).toFixed(2) : '0.00';
-  $('l2').innerHTML = (cur.bowler && names[cur.bowler] ? `<span class="k">Bowler:</span> ${esc(short(names[cur.bowler]))} · ` : '') + `<span class="k">CRR</span> ${crr}`;
-  const ov = $('over');
-  ov.style.display = cur.thisOver.length ? 'flex' : 'none';
-  ov.innerHTML = cur.thisOver.map((b) => `<span class="ball ${b.cls}">${esc(b.lab)}</span>`).join('');
-  const need = $('need');
+  const tn = teamName(cur.side);
+
+  const batRow = (id) => {
+    const s = cur.bat[id];
+    return `<div class="bt ${id === cur.striker ? 'on' : ''}"><span class="n">${esc(short(nm(id)))}</span>`
+      + `<span class="r num">${s.r}</span><span class="b num">(${s.b})</span></div>`;
+  };
+  const bats = cur.crease.length ? cur.crease.slice().sort((a, b) => (a === cur.striker ? -1 : b === cur.striker ? 1 : 0)).map(batRow).join('')
+    : `<div class="bt"><span class="n" style="color:var(--mut)">Waiting for batters…</span></div>`;
+  const bw = cur.bowler && cur.bowl[cur.bowler];
+  const bowlHtml = bw
+    ? `<div class="n">⚾ ${esc(short(nm(cur.bowler)))}</div><div class="f num"><b>${bw.w}-${bw.r}</b> (${oversText(bw.balls)})</div>`
+    : `<div class="n" style="color:var(--mut)">vs ${esc(abbr(teamName(1 - cur.side)))}</div>`;
+  $('bar').innerHTML =
+      `<div class="sec tm">${esc(abbr(tn))}<small>${all.length > 1 ? '2nd innings' : '1st innings'}</small></div>`
+    + `<div class="sec sc"><b class="num">${cur.runs}-${cur.wk}</b><div class="ov num">${oversText(cur.legal)}${M.overs ? ' / ' + M.overs : ''} ov</div></div>`
+    + `<div class="sec bats">${bats}</div>`
+    + `<div class="sec bw">${bowlHtml}</div>`
+    + (cur.thisOver.length ? `<div class="sec over">${chips(cur.thisOver)}</div>` : '');
+
+  const pills = [`<span class="pill num"><span class="k">CRR</span> ${rate(cur.runs, cur.legal)}</span>`];
+  if (cur.legal || cur.part.r) pills.push(`<span class="pill num"><span class="k">P'ship</span> ${cur.part.r} (${cur.part.b})</span>`);
   if (first) {
     const target = first.runs + 1, req = target - cur.runs, left = M.overs ? M.overs * 6 - cur.legal : null;
-    need.style.display = 'inline-block';
-    need.textContent = req <= 0 ? `${teamName(cur.bat)} need nothing more — won!`
-      : `Target ${target} · Need ${req} run${req === 1 ? '' : 's'}${left != null ? ` off ${left} ball${left === 1 ? '' : 's'}` : ''}${left ? ` · RRR ${(req / (left / 6)).toFixed(2)}` : ''}`;
-  } else need.style.display = 'none';
-  const key = `${cur.runs}/${cur.wk}/${cur.legal}`;
+    pills.unshift(`<span class="pill need num">${req <= 0 ? `${esc(tn)} won!`
+      : `Need ${req} off ${left != null ? left + ' ball' + (left === 1 ? '' : 's') : '—'}`} · <span class="k">Target</span> ${target}</span>`);
+    if (left && req > 0) pills.push(`<span class="pill num"><span class="k">RRR</span> ${(req / (left / 6)).toFixed(2)}</span>`);
+  } else if (cur.fow.length) {
+    const f = cur.fow[cur.fow.length - 1], o = cur.bat[f.id];
+    if (o) pills.push(`<span class="pill"><span class="k">Last wkt</span> ${esc(short(nm(f.id)))} ${o.r} (${o.b})</span>`);
+  }
+  $('strip').innerHTML = pills.join('');
+
+  const key = `${all.length}/${cur.runs}/${cur.wk}/${cur.legal}`;
   if (key !== lastKey) { lastKey = key; const bar = $('bar'); bar.classList.remove('flash'); void bar.offsetWidth; bar.classList.add('flash'); }
+
+  // end of an over (or of the innings) since the last update → full-screen batting card
+  const now = { n: all.length, legal: cur.legal, closed: cur.closed };
+  if (seen && CARD_ON && now.n === seen.n) {
+    const overDone = now.legal > seen.legal && Math.floor(now.legal / 6) > Math.floor(seen.legal / 6);
+    if (overDone || (now.closed && !seen.closed)) showCard(cur, first, now.closed ? 'END OF INNINGS' : `END OF OVER ${Math.floor(now.legal / 6)}`);
+  }
+  seen = now;
+}
+
+function cardHtml(cur, first, tag) {
+  const tn = teamName(cur.side);
+  const rows = cur.order.map((id) => {
+    const s = cur.bat[id], atC = cur.crease.includes(id);
+    const how = s.out ? s.how : atC ? (id === cur.striker ? 'batting *' : 'batting') : 'not out';
+    return `<tr class="${s.out ? 'out' : atC ? 'live' : ''}"><td class="nm"><b>${esc(nm(id))}</b><span class="how">${esc(how)}</span></td>`
+      + `<td class="r num">${s.r}</td><td class="num">${s.b}</td><td class="num">${s.f}</td><td class="num">${s.s}</td>`
+      + `<td class="num">${s.b ? (s.r * 100 / s.b).toFixed(1) : '-'}</td></tr>`;
+  }).join('');
+  const yet = Object.keys(sides).filter((id) => sides[id] === cur.side && !cur.bat[id]).map((id) => nm(id));
+  const e = cur.ext, extT = e.wd + e.nb + e.b + e.lb;
+  const lastOver = cur.thisOver, ovRuns = lastOver.reduce((a, b) => a + b.cost, 0);
+  const bowlRows = cur.bowlOrder.map((id) => { const b = cur.bowl[id];
+    return `<tr><td class="nm"><b>${esc(short(nm(id)))}</b></td><td class="num">${oversText(b.balls)}</td><td class="num">${b.m}</td><td class="num">${b.r}</td><td class="r num">${b.w}</td><td class="num">${rate(b.r, b.balls)}</td></tr>`; }).join('');
+  let need = '';
+  if (first) {
+    const target = first.runs + 1, req = target - cur.runs, left = M.overs ? M.overs * 6 - cur.legal : null;
+    need = `<div class="box need num">${req <= 0 ? `${esc(tn)} won!` : `Need ${req} off ${left != null ? left : '—'} balls · Target ${target}${left && req > 0 ? ` · RRR ${(req / (left / 6)).toFixed(2)}` : ''}`}</div>`;
+  }
+  return `<div class="ch"><span class="tag">${esc(tag)}</span><span class="t">${esc(tn)}</span>`
+    + `<span class="s num">${cur.runs}-${cur.wk}<span>${oversText(cur.legal)}${M.overs ? ' / ' + M.overs : ''} ov · CRR ${rate(cur.runs, cur.legal)}</span></span></div>`
+    + `<div class="cb"><div class="cl"><table><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr>${rows}</table>`
+    + `<div class="foot"><span>Extras <b class="num">${extT}</b> (wd ${e.wd}, nb ${e.nb}, b ${e.b}, lb ${e.lb})</span>`
+    + `<span>Total <b class="num">${cur.runs}-${cur.wk}</b> (${oversText(cur.legal)} ov)</span></div>`
+    + (yet.length ? `<div class="foot"><span>Yet to bat: <b>${esc(yet.join(', '))}</b></span></div>` : '')
+    + `</div><div class="cr">`
+    + (lastOver.length ? `<div class="box"><h4>This over</h4><div class="big num">${ovRuns} run${ovRuns === 1 ? '' : 's'}</div><div class="row">${chips(lastOver)}</div></div>` : '')
+    + need
+    + (bowlRows ? `<div class="box"><h4>Bowling · ${esc(teamName(1 - cur.side))}</h4><table><tr><th>Bowler</th><th>O</th><th>M</th><th>R</th><th>W</th><th>Eco</th></tr>${bowlRows}</table></div>` : '')
+    + `</div></div>`;
+}
+
+let cardTimer = null;
+function showCard(cur, first, tag, keep) {
+  $('cd').innerHTML = cardHtml(cur, first, tag);
+  const c = $('card'); c.classList.add('show'); document.body.classList.add('carding');
+  clearTimeout(cardTimer);
+  if (!keep) cardTimer = setTimeout(() => { c.classList.remove('show'); document.body.classList.remove('carding'); }, CARD_MS);
+}
+
+function drawResult() {
+  const s = M.summary || {};
+  const inns = s.inns || [];
+  const last = inns[inns.length - 1] || {};
+  $('bar').innerHTML = `<div class="sec tm">${esc(abbr(last.team || ''))}<small>Final</small></div>`
+    + `<div class="sec sc"><b class="num">${last.runs != null ? `${last.runs}-${last.wk}` : ''}</b><div class="ov num">${esc(last.ov || '')} ov</div></div>`
+    + `<div class="sec bats"><div class="result">${esc(M.result || s.result || 'Match over')}`
+    + (s.mom ? `<small>Man of the Match: ${esc(s.mom.n)} · ${esc(s.mom.line || '')}</small>` : '') + `</div></div>`;
+  $('strip').innerHTML = '';
 }
 
 if (qs.get('demo')) {
-  // sample score so the bar can be positioned in PRISM when no match is live
-  const P = (i) => '00000000-0000-0000-0000-00000000000' + i, ev = [{ t: 'start', s: P(1), n: P(2) }, { t: 'bowl', b: P(5) }];
-  for (const r of [1, 4, 0, 6, 'w', 2, 0, 1, 1, 'wd', 4, 0, 2]) {
-    if (r === 'w') { ev.push({ t: 'ball', r: 0, w: 'bowled', o: P(1) }); ev.push({ t: 'bat', p: P(3) }); }
+  // sample match so the widget can be positioned in PRISM when no match is live
+  const P = (i) => '00000000-0000-0000-0000-0000000000' + String(i).padStart(2, '0');
+  const ev = [{ t: 'start', s: P(1), n: P(2) }, { t: 'bowl', b: P(21) }];
+  const seq = [1, 4, 0, 6, 'w', 2, 'B22', 0, 1, 1, 'wd', 4, 0, 2, 'B21', 6, 1, 0];
+  for (const r of seq) {
+    if (typeof r === 'string' && r[0] === 'B') ev.push({ t: 'bowl', b: P(Number(r.slice(1))) });
+    else if (r === 'w') { ev.push({ t: 'ball', r: 0, w: 'caught', o: P(1), f: P(23) }); ev.push({ t: 'bat', p: P(3) }); }
     else if (r === 'wd') ev.push({ t: 'ball', r: 0, x: 'wd' });
     else ev.push({ t: 'ball', r });
   }
   M = { id: 'demo', team_a: 'ta', team_b: 'tb', overs: 12, status: 'live',
-        live: { inns: [{ bat: 0, closed: true, ev: Array(10).fill({ t: 'ball', r: 6 }) }, { bat: 1, closed: false, ev }] } };
-  names = { [P(1)]: 'Batter One', [P(2)]: 'Batter Two', [P(3)]: 'Batter Three', [P(5)]: 'Bowler' };
-  teams = { ta: 'DEMO Team A', tb: 'DEMO Team B' };
+        live: { inns: [{ bat: 0, closed: true, ev: [{ t: 'start', s: P(21), n: P(22) }, ...Array(10).fill({ t: 'ball', r: 6 })] }, { bat: 1, closed: false, ev }] } };
+  names = { [P(1)]: 'Rahul Sharma', [P(2)]: 'Imran Khan', [P(3)]: 'Vikas Meena', [P(4)]: 'Sohail Ali', [P(5)]: 'Deepak Jat',
+            [P(21)]: 'Amit Soni', [P(22)]: 'Ravi Kumar', [P(23)]: 'Parth Joshi' };
+  sides = { [P(1)]: 1, [P(2)]: 1, [P(3)]: 1, [P(4)]: 1, [P(5)]: 1, [P(21)]: 0, [P(22)]: 0, [P(23)]: 0 };
+  teams = { ta: 'Demo Lions', tb: 'Demo Tigers' };
   draw();
+  if (qs.get('card') === '1') {
+    const all = M.live.inns; showCard(innings(all[1]), innings(all[0]), 'END OF OVER 2', true);
+  } else if (CARD_ON) {
+    // replay the end of an over every 20 s so the card can be seen
+    setInterval(() => { const all = M.live.inns; showCard(innings(all[1]), innings(all[0]), 'END OF OVER 2'); }, 20000);
+  }
 } else if (!window.__TEST__) {
   const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
   sb = createClient(URL_, KEY, { auth: { persistSession: false } });
@@ -197,7 +401,7 @@ if (qs.get('demo')) {
   }).subscribe();
   setInterval(loadMatch, 5000);
 } else {
-  window.__setMatch = (m, n, t) => { M = m; names = n; teams = t; draw(); };
+  window.__setMatch = (m, n, t, sd) => { M = m; names = n; teams = t; sides = sd || {}; draw(); };
 }
 </script>
 </body>
